@@ -21,25 +21,24 @@
   // sectionList → itemSection → playlistVideoList → continuationItemViewModel →
   // continuationCommand → innertubeCommand → continuationCommand), so this needs
   // headroom. It is safe to be generous only because the walks below mark
-  // visited nodes; without that, depth is an exponent, not a limit.
+  // visited nodes; without that, the work grows exponentially with depth.
   const MAX_DEPTH = 60;
   // The header count includes videos the listing omits (deleted, private,
-  // region-blocked), so an index legitimately lands short of it and an exact
-  // match can never be the bar for "complete". A *large* shortfall is a
-  // different thing: it means paging was truncated. This separates the two.
+  // region-blocked), so an index can legitimately land short of it. Requiring an
+  // exact match would never be met. A large shortfall is different: it means
+  // paging was cut short.
   const COMPLETE_RATIO = 0.8;
   const TOTAL_RE = /^([\d,]{1,15})\s+videos?$/;
 
-  // Deliberately NOT window.postMessage. YouTube posts ~28,000 messages per
-  // second to itself, and Chrome deserializes a MessageEvent's payload lazily:
-  // reading ev.data to check whether a message is ours forces a full structured
-  // clone of every one of them. Measured at hundreds of MB/s of garbage while
-  // this script was otherwise completely idle.
+  // This uses a namespaced CustomEvent on document instead of window.postMessage.
+  // YouTube posts ~28,000 messages per second to itself, and Chrome deserializes
+  // a MessageEvent's payload lazily: reading ev.data to check whether a message
+  // is ours forces a full structured clone of every one of them. Measured at
+  // hundreds of MB/s of garbage while this script was otherwise idle.
   //
-  // A namespaced CustomEvent on document is a private channel: the listener
-  // fires only for our own events, so the page's traffic never touches us. The
-  // detail is a JSON string, which crosses the world boundary without any
-  // cloning subtleties.
+  // A CustomEvent on document works as a private channel. The listener fires
+  // only for our own events, so the page's traffic never reaches it. The detail
+  // is a JSON string, which crosses the world boundary without cloning issues.
   function post(msg) {
     document.dispatchEvent(new CustomEvent(RES_EVT, { detail: JSON.stringify(msg) }));
   }
@@ -270,13 +269,10 @@
     return 'SAPISIDHASH ' + ts + '_' + hex;
   }
 
-  // Shared transport for both endpoints. The header set is deliberately the
-  // minimal one that the Aug 9 build proved works: SAPISIDHASH plus X-Origin
-  // only when a session is actually logged in (private playlists answer
-  // nothing without it, and both are required together). The extra visitor
-  // and client headers YouTube's page sends are NOT included: a stale
-  // X-Goog-Visitor-Id makes continuations reject with "Precondition check
-  // failed", and the request bodies already carry the same context.
+  // Shared transport for both endpoints. SAPISIDHASH and X-Origin are sent only
+  // for a logged-in session, since private playlists need the auth. The other
+  // headers the page sends are left out, and the client context goes in the
+  // request body instead.
   const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   async function innertube(path, body, anonymous) {
@@ -285,20 +281,18 @@
       if (!anonymous) {
         const auth = await authHeader();
         if (auth) {
-          // X-Origin rides ONLY with Authorization, exactly as the Aug 9
-          // build did. Sent unconditionally it makes continuations reject
-          // with "Precondition check failed".
+          // X-Origin is sent only together with Authorization.
           headers['Authorization'] = auth;
           headers['X-Origin'] = location.origin;
         }
       }
     } catch (e) {}
-    // Shared-IP throttling answers 400 "Precondition check failed" or 429 for
-    // roughly a minute. Waiting inside the run beats failing it: the first
-    // retry comes after 40 quiet seconds, the second after 80.
+    // YouTube sometimes rejects requests with 400 "Precondition check failed"
+    // or 429 for roughly a minute. Waiting inside the run is better than failing
+    // outright: each retry waits 40 seconds, and there are two retries.
     let lastErr = null;
-    // Every innertube body carries the client context; the callers pass only
-    // their command (browseId / playlistId / continuation) on top of it.
+    // Every request body carries the client context. Callers pass only their
+    // command (browseId, playlistId, or continuation).
     const payload = Object.assign({ context: context() }, body);
     for (let attempt = 0; attempt < 3; attempt++) {
       if (attempt > 0) await sleep(40000);
@@ -333,8 +327,8 @@
   }
 
   // The `next` endpoint: the watch page's playlist panel. It serves whole
-  // playlists (200 per response) from its own quota pool, which is why it
-  // keeps working when the browse endpoint starts answering empty.
+  // playlists, 200 videos per response. In testing it kept working while the
+  // browse endpoint returned empty pages.
   // Authenticated on purpose: private playlists answer nothing otherwise.
   async function nextApi(body) {
     return innertube('/youtubei/v1/next', body);
@@ -344,11 +338,10 @@
 
   let running = 0;
 
-  // YouTube's own scripts page through playlists whenever the page loads or
-  // the user scrolls. Those responses are free index data on a connection
-  // where our own API calls get throttled, so the bridge pools whatever
-  // playlist items pass through the page's network. Not one request of ours
-  // is spent. The pool merges into every index run at its start.
+  // YouTube's own scripts page through playlists when the page loads and when
+  // the user scrolls. Those responses cost us no requests, so the bridge keeps
+  // any playlist items that pass through the page's network. Every index run
+  // starts from that pool.
   const passive = { items: [], seen: new Set() };
 
   function harvestPassive(json) {
@@ -398,8 +391,8 @@
     let total = knownTotal || 0;
     let token = resumeToken || null;
 
-    // Set only when the server itself ended the continuation chain. That, not
-    // the header count, is the authority on having reached the end.
+    // Set only when the server ends the continuation chain itself. The header
+    // count alone does not decide that.
     let naturalEnd = false;
 
     // `next` first: whole panel in one call, separate quota. Resumed runs stay
@@ -469,9 +462,9 @@
       trace.push('resume');
     }
 
-    // Passive traffic plus the seed can already cover the whole playlist
-    // (the user scrolled it earlier). Declare victory without a single
-    // request: on a throttled connection this is the one unbeatable path.
+    // Passive traffic plus the seed can already cover the whole playlist, for
+    // example after the user has scrolled through it. The run then finishes
+    // without a single request, which matters when YouTube is rate limiting.
     if (total && baseCount + seen.size >= total) {
       naturalEnd = true;
       flush(true);
@@ -487,9 +480,8 @@
     if (api === 'next') token = null;
     for (let p = 0; p < MAX_PAGES && baseCount + seen.size < MAX_ITEMS; p++) {
       if (running !== reqId) return;
-      // Pace the chain. Rapid-fire continuation bursts are what trip YouTube
-      // into answering with empty pages; ~50 requests spread over half a
-      // minute index a 5,000-video playlist without tripping it.
+      // Pace the chain. Rapid bursts of continuation requests can come back as
+      // empty pages, so a short pause goes between requests.
       if (p > 0) await sleep(400);
       const wasContinuation = !!token;
       const send2 = b => api === 'next' ? nextApi(b) : browse(b);
@@ -527,12 +519,13 @@
       rs = (api === 'next' && panel) ? [panel] : roots(json);
       for (const r of rs) harvest(r, batch, seen);
       if (!total) total = findTotal(json.header);
-      // The panel's own count is another voice in the total argument; only a
-      // larger one moves the bar.
+      // The panel reports its own count too. Use it only when it is larger than
+      // the total we have.
       if (panel && panel.totalVideos > total) total = panel.totalVideos;
-      // Each chain carries its own token flavor: panel slices come from
-      // nextContinuationData, browse pages from continuationItemViewModel and
-      // friends. Scoped extraction first, generic walk as fallback.
+      // Each chain puts its token in a different place. Panel tokens come from
+      // nextContinuationData, and browse tokens from continuationItemViewModel and
+      // related fields. The scoped lookup runs first, with a generic walk as the
+      // fallback.
       token = api === 'next'
         ? panelContinuation(json)
         : (continuationToken(json) || findToken(rs));
@@ -547,8 +540,8 @@
 
       if (added === 0 && wasContinuation && api === 'next') {
         // The panel hands back a token even after its final page (it is the
-        // autoplay slot), so one empty page here is the normal end. One
-        // gentle retry first, in case a mid-chain page was throttled.
+        // autoplay slot), so one empty page here is the normal end. Retry once
+        // first, in case a page in the middle was rate limited.
         await sleep(2500);
         try {
           json = await nextApi({ continuation: token });
@@ -584,11 +577,11 @@
       }
 
       if (added === 0 && wasContinuation && total && baseCount + seen.size < total) {
-        // A continuation that yields nothing while the header promises more
-        // usually means the endpoint is throttling this session. Back off on
-        // the same token: first authenticated, then anonymous (which provably
-        // works), with growing waits. A fresh token from a cold page-one fetch
-        // is the last resort.
+        // A continuation that returns nothing while the header promises more
+        // usually means the endpoint is rate limiting this session. Back off and
+        // retry the same token: first authenticated, then anonymously (which
+        // worked in testing), with longer waits. Restarting on the panel chain is
+        // the last resort.
         let recovered = 0;
         if (token) {
           for (const at of [
@@ -618,8 +611,8 @@
           retried = true;
           trace.push('re');
           try {
-            // Re-derive a working position on the fast panel chain rather
-            // than staying on whatever chain died: one call serves 200.
+            // Restart on the panel chain instead of the chain that stopped. One
+            // call returns up to 200 videos.
             api = 'next';
             json = await nextApi({ playlistId: listId });
             const p2 = json.contents && json.contents.twoColumnWatchNextResults &&
@@ -639,8 +632,8 @@
           }
         }
         if (recovered === 0 && total && baseCount + seen.size < total && !token) {
-          // Dying short of the header count with an empty page is not a
-          // natural end: those videos exist, the answers are just empty.
+          // Stopping short of the header count on an empty page is not a natural
+          // end. Those videos exist, and the responses were just empty.
           flush(true, 'no continuation data');
           return;
         }
@@ -654,16 +647,16 @@
       }
 
       if (added === 0 && !wasContinuation) {
-        // The first page re-covered ground the seed (or a previous run)
-        // already indexed: expected. Follow its token if there is one;
-        // otherwise, if the panel endpoint answered empty, switch chains.
+        // The first page repeated items that the seed or an earlier run already
+        // had, which is expected. Follow its token if it has one. Otherwise, if
+        // the panel endpoint returned nothing, switch to browse.
         if (token) {
           flush(false);
           continue;
         }
         if (api === 'next' && total && baseCount + seen.size < total) {
-          // The panel answered with nothing it will page (Liked playlists
-          // cap it) while the header promises more: switch to browse.
+          // The panel returned nothing more to page (Liked playlists cap it),
+          // but the header promises more. Switch to browse.
           api = 'browse';
           token = null;
           trace.push('toBrowse');

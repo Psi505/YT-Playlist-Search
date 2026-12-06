@@ -10,8 +10,8 @@ A lightweight Chromium extension that adds a search bar to any YouTube playlist.
 ## Features
 
 * Search any playlist, including Watch Later, by title
-* Indexes the whole playlist, so every match is reachable, not just the part you scrolled to
-* Results show in a virtualized list, so huge playlists cost the same as small ones
+* Indexes the whole playlist, so every match is reachable, including videos you have not scrolled to
+* Results show in a list that only draws the rows on screen, so huge playlists are no heavier than small ones
 * Word order and accents do not matter (`piano concerto` matches *Concerto for Piano*)
 * Index is cached for 6 hours
 * No API keys. The only permission is `storage`
@@ -19,17 +19,17 @@ A lightweight Chromium extension that adds a search bar to any YouTube playlist.
 
 ## Demo
 
-Searching 13Cubed's 119-video Digital Forensics playlist for `memory`. The whole
-playlist is indexed up front, so matches show with their original position
-(2, 9, 11, 17, ...) even though the page had only rendered 100 rows.
+Searching 13Cubed's 119-video Digital Forensics playlist for `memory`. The index
+covers the whole playlist, not just the 100 rows the page renders at first, and
+each match keeps its place in the playlist (2, 9, 11, 17, ...).
 
 ![Searching a 119-video playlist for "memory" in dark mode](screenshots/demo-search.png)
 
 ## How it works
 
-Indexing runs in the page's own JavaScript world. That lets it read YouTube's live config data and send requests as the page itself, which is what allows private playlists like Watch Later to index fully.
+Indexing runs in the page's own JavaScript world. From there it can read YouTube's live settings and send requests as the page itself. That is what lets private playlists like Watch Later index fully.
 
-Search does not hide rows in YouTube's list. YouTube only keeps a few hundred rows on the page at a time, so that approach can never reach matches you have not scrolled to. Instead, matches are drawn from the full index into their own list.
+Search does not hide rows in YouTube's list. YouTube keeps only a few hundred rows on the page at a time, so hiding rows could never reveal a match you have not scrolled to. Instead, matches come from the full index and are drawn into a list of their own.
 
 ## Repository Structure
 
@@ -64,6 +64,6 @@ YT-Playlist-Search/            # root folder
    * Enable **Developer mode**.
    * Click **Load unpacked** and select the `YT-Playlist-Search/YT-Playlist-Search` folder.
 
-That's it. Open YouTube, navigate to any playlist, and enjoy instant search!
+Open YouTube and go to any playlist. The search box appears near the top of the list.
 
 > **Tip:** Move the repo folder to a permanent location, such as an `Extensions` folder in your user profile, so you don't lose it when cleaning up your downloads.

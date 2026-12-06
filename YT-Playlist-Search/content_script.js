@@ -1,10 +1,10 @@
 /* YouTube Playlist Search: extension world.
  *
- * Search results are rendered into our own virtualized list rather than by
- * hiding rows in YouTube's. YouTube only keeps a few hundred rows in the DOM
- * at a time, so filtering in place can never show a match that hasn't been
- * scrolled to. Drawing our own list from the index sidesteps that entirely and
- * costs one screenful of nodes no matter how big the playlist is.
+ * Search results are drawn into our own virtualized list instead of hiding
+ * rows in YouTube's. YouTube keeps only a few hundred rows in the DOM at a
+ * time, so filtering in place can never show a match that hasn't been scrolled
+ * to. Drawing from the index avoids that problem and costs one screenful of
+ * nodes however big the playlist is.
  *
  * Data comes from page_bridge.js, which runs in the page's world.
  */
@@ -261,9 +261,9 @@
     return m.cachePromise;
   }
 
-  // Expensive half: ~50 sequential requests, each a multi-megabyte response to
-  // parse. Deferred until the search box is actually used, because most visits
-  // to a playlist never search it and were paying for this anyway.
+  // Expensive half: a run of sequential requests, each returning a large
+  // response to parse. It waits until the search box is used, because most
+  // visits to a playlist never search and would have paid for it anyway.
   async function ensureIndex(listId) {
     const m = await loadCache(listId);
     if (m.done || m.started) return m;
@@ -401,8 +401,9 @@
     return best;
   }
 
-  // Line the box up with the thumbnails by measuring, not by a fixed indent:
-  // YouTube's left gutter shifts with viewport width and layout revisions.
+  // Line the box up with the thumbnails by measuring them. A fixed indent
+  // breaks because YouTube's left gutter shifts with viewport width and layout
+  // changes.
   function alignInput(input, status, list) {
     const item = Array.prototype.find.call(
       list.querySelectorAll(ITEM_SELECTORS),
@@ -636,9 +637,9 @@
             ' indexed (' + (m.error || 'stopped early') + ')';
         } else {
           t = n.toLocaleString() + (n === 1 ? ' video' : ' videos');
-          // The gap is deleted/private entries YouTube counts but won't list.
-          // Attributing it to YouTube stops a normal shortfall from reading
-          // as this extension having missed something.
+          // The gap is deleted or private entries that YouTube counts but does
+          // not list. Naming YouTube as the source keeps a normal shortfall from
+          // looking like a miss on our side.
           if (m.total > n) {
             t += ' (' + (m.total - n).toLocaleString() + ' hidden by YouTube)';
           }
@@ -662,9 +663,9 @@
       status.style.display = t ? '' : 'none';
     }
 
-    // Focus is the earliest reliable signal of intent to search, so indexing
-    // starts there rather than on the first keystroke: by the time a query is
-    // typed the first pages are usually already in.
+    // Focus is the earliest reliable sign that someone means to search, so
+    // indexing starts there. By the time a query is typed, the first pages are
+    // usually in.
     let indexRequested = false;
     function beginIndex() {
       if (indexRequested) return;
@@ -718,15 +719,14 @@
       }, 200);
     }
 
-    // The subtree observer exists only to pick up rows YouTube renders *while
-    // we are indexing*, as a fallback for when the API path cannot be reached.
-    // Outside that window it is pure cost: YouTube churns this subtree
-    // constantly, and each batch allocates NodeLists through querySelectorAll
-    // and titleOf whether or not we have any use for them. Measured at ~10MB/s
-    // of garbage on an idle 888-video playlist.
+    // The subtree observer picks up rows YouTube renders while we are indexing,
+    // as a fallback for when the API path cannot be reached. Outside that window
+    // it only adds cost: YouTube churns this subtree constantly, and each batch
+    // allocates NodeLists through querySelectorAll and titleOf whether or not we
+    // need them. Measured at ~10MB/s of garbage on an idle 888-video playlist.
     //
-    // Narrow means watching the parent's direct children, which still catches
-    // the list being swapped out — the only thing we need when not indexing.
+    // Narrow watches only the parent's direct children. That still catches the
+    // list being swapped out, which is all we need when not indexing.
     let wide = null;
     function setWide(on) {
       if (wide === on) return;
